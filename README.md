@@ -69,7 +69,7 @@ Settings are global — they describe how the block is delivered, not what is in
 
 ## Where notes live
 
-Chat metadata is the source of truth — it lives in the chat file on the server, travels with backups, and follows a branched chat. localStorage is a warm local mirror and the fallback when metadata is unreachable. The key is per chat, so a new chat starts with an empty book.
+Story data is stored only in SillyTavern chat metadata and travels with chat backups. Loading a panel never saves the chat. Empty chats cannot be saved by this extension. Legacy browser copies are ignored and left untouched. Export any browser-only data before upgrading. Browser storage still holds interface or extension preferences.
 
 Same scheme as Relationship Memory Tracker, so both extensions behave identically when chats are switched or branched.
 
@@ -81,15 +81,12 @@ Notes do **not** migrate on their own into a fresh chat for the same AU — that
 
 **Facts are ignored.** Check that the note is enabled (the eye) and that the block actually appears in the prompt. Only then try depth 4.
 
-**Notes vanish after a reload.** Open the console: a `Chat metadata unavailable` warning means the extension is running on localStorage, so notes survive but only in this browser. Usually it means this SillyTavern version does not expose the metadata API.
-
 **The button is gone.** Most likely dragged past an edge. Clear `story_notes_button_pos` in localStorage and reload.
 
 ## localStorage keys
 
 | Key | Contents |
 | --- | --- |
-| `story_notes_v1::<chatId>` | mirror of the chat's notes |
 | `story_notes_settings_v1` | prompt position and preamble |
 | `story_notes_panel_pos`, `story_notes_panel_size` | panel geometry |
 | `story_notes_button_pos` | button position |
@@ -101,4 +98,4 @@ Notes do **not** migrate on their own into a fresh chat for the same AU — that
 
 ## Version
 
-0.1.0
+0.1.4

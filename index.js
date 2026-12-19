@@ -1,4 +1,4 @@
-// Story Notes v0.1.3
+// Story Notes v0.1.4
 // A small always-on fact book for one chat.
 //
 // v0.1.3: two small corrections to the recency guard, no new controls.
@@ -47,11 +47,7 @@
 // lorebook: no keywords, no triggers, no activation logic. A note is either
 // enabled (always in the prompt) or disabled (kept in the panel, never sent).
 //
-// STORAGE: chat metadata is the source of truth (it lives in the chat file on
-// the server, travels with backups and chat branches), localStorage is a warm
-// local mirror and the fallback when metadata is unreachable. Keyed per chat —
-// a new chat starts with an empty book. Same scheme as Relationship Memory
-// Tracker, so the two behave identically when chats are switched or branched.
+// Story data lives only in the chat file.
 //
 // INJECTION DEPTH: default is IN_PROMPT (before the chat history, where
 // lorebooks sit), NOT depth 0. Static facts do not need to be fresh, they need
@@ -75,7 +71,6 @@ import {
 } from '../../../../script.js';
 import { isRoleplayDocked, registerRoleplayPanel } from './roleplay-tools-adapter.js';
 
-const LS_NOTES_KEY = 'story_notes_v1';
 const LS_SETTINGS_KEY = 'story_notes_settings_v1';
 const LS_PANEL_POS_KEY = 'story_notes_panel_pos';
 const LS_PANEL_SIZE_KEY = 'story_notes_panel_size';
@@ -288,40 +283,38 @@ function getCurrentChatId() {
     }
 }
 
-// Per-chat localStorage key, with a global fallback when no chat is open yet.
-function getStorageKey() {
-    const chatId = getCurrentChatId();
-    return chatId ? `${LS_NOTES_KEY}::${chatId}` : LS_NOTES_KEY;
+// Startup and chat switching can expose an ID before messages arrive.
+// saveMetadata serializes the whole chat, so reads must never trigger it.
+function chatStore() {
+    const context = getContextSafe();
+    if (!Array.isArray(context?.chat) || !context.chat.length) return null;
+    const id = typeof context.getCurrentChatId === 'function' ? context.getCurrentChatId() : context.chatId;
+    const meta = context.chatMetadata ?? context.chat_metadata;
+    if (!id || !meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+    return { context, meta };
 }
 
-let warnedMetadataUnavailable = false;
-
-function getChatMetadataSafe() {
-    const context = getContextSafe();
-
-    // API name differs between SillyTavern versions.
-    const meta = context?.chatMetadata ?? context?.chat_metadata ?? null;
-    return (meta && typeof meta === 'object') ? meta : null;
-}
-
-function persistChatMetadata() {
-    const context = getContextSafe();
-
-    try {
-        if (typeof context?.saveMetadata === 'function') {
-            context.saveMetadata();
-            return true;
-        }
-
-        if (typeof context?.saveMetadataDebounced === 'function') {
-            context.saveMetadataDebounced();
-            return true;
-        }
-    } catch (error) {
-        console.error('[Story Notes] Failed to persist chat metadata:', error);
+function writeChatData(value) {
+    const store = chatStore();
+    if (!store || typeof store.context.saveMetadata !== 'function') {
+        console.warn('[Story Notes] Save skipped because the chat or save API is unavailable.');
+        return false;
     }
-
-    return false;
+    const { context, meta } = store;
+    if (value === undefined) {
+        if (!(METADATA_KEY in meta)) return true;
+        delete meta[METADATA_KEY];
+    } else {
+        meta[METADATA_KEY] = value;
+    }
+    const report = error => console.error('[Story Notes] Failed to save chat metadata', error);
+    try {
+        Promise.resolve(context.saveMetadata()).catch(report);
+        return true;
+    } catch (error) {
+        report(error);
+        return false;
+    }
 }
 
 function makeId() {
@@ -343,85 +336,16 @@ function normalizeNotes(value) {
         .filter((item) => item.text.trim().length > 0);
 }
 
-function readLocalStorageNotes() {
-    try {
-        const raw = localStorage.getItem(getStorageKey());
-        if (!raw) return null;
-
-        const parsed = JSON.parse(raw);
-        const notes = normalizeNotes(parsed);
-        return notes.length ? notes : null;
-    } catch (error) {
-        console.error('[Story Notes] Failed to read notes from localStorage:', error);
-        return null;
-    }
-}
-
 function getNotes() {
-    const meta = getChatMetadataSafe();
-
-    if (meta) {
-        const stored = meta[METADATA_KEY];
-
-        if (Array.isArray(stored) && stored.length > 0) {
-            return normalizeNotes(stored);
-        }
-
-        // Empty metadata slot: seed it ONCE from the local mirror. Only ever
-        // writes into an empty slot, so a stale local copy cannot roll back
-        // real notes.
-        const local = readLocalStorageNotes();
-
-        if (local) {
-            meta[METADATA_KEY] = local;
-            persistChatMetadata();
-            log('Seeded chat metadata from localStorage mirror.');
-            return local;
-        }
-
-        return [];
-    }
-
-    // Metadata unavailable: normal during boot and chat switching, suspicious
-    // when a chat is actually open — warn once so it is visible.
-    if (getCurrentChatId() && !warnedMetadataUnavailable) {
-        console.warn('[Story Notes] Chat metadata unavailable; running on localStorage fallback.');
-        warnedMetadataUnavailable = true;
-    }
-
-    return readLocalStorageNotes() || [];
+    return normalizeNotes(chatStore()?.meta[METADATA_KEY]);
 }
 
-function saveNotes(notes) {
-    const clean = normalizeNotes(notes);
-    const meta = getChatMetadataSafe();
-
-    if (meta) {
-        meta[METADATA_KEY] = clean;
-        persistChatMetadata();
-    }
-
-    try {
-        localStorage.setItem(getStorageKey(), JSON.stringify(clean, null, 2));
-    } catch (error) {
-        console.error('[Story Notes] Failed to save notes to localStorage:', error);
-    }
+function saveNotes(items) {
+    return writeChatData(normalizeNotes(items));
 }
 
-// Both stores at once, so a cleared book cannot resurrect from the mirror.
 function clearNotes() {
-    const meta = getChatMetadataSafe();
-
-    if (meta && METADATA_KEY in meta) {
-        delete meta[METADATA_KEY];
-        persistChatMetadata();
-    }
-
-    try {
-        localStorage.removeItem(getStorageKey());
-    } catch (error) {
-        console.error('[Story Notes] Failed to clear localStorage notes:', error);
-    }
+    return writeChatData();
 }
 
 /* --------------------------------- helpers --------------------------------- */
